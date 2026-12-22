@@ -289,7 +289,7 @@ Item {
     retrySoon.restart()
   }
 
-  // Keep whatever is selected (or copied): the agent files it, a toast says where.
+  // Keep whatever is selected: the agent files it, a toast says where.
   readonly property string capturePath: pluginDir + "/bin/busabase-capture"
   function capture() {
     Util.execDetached(Util.shellQuote(capturePath))

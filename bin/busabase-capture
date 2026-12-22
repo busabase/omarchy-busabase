@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# busabase-capture — keep whatever you just selected (or copied): your coding
-# agent files it into Busabase in the background and tells you where it went.
+# busabase-capture — keep whatever you just selected: your coding agent files
+# it into Busabase in the background and tells you where it went.
 #
-# Bound to a key with `omarchy-shell busabase capture` (see README). The text is
-# read once, capped, and written to a private file; it is never put on a
-# command line, and the file is removed when the agent is done.
+# Bound to a key with `omarchy-shell busabase capture` (see README). Only the
+# text you highlighted is read: never the clipboard, which may hold something you
+# copied for another purpose (a password, say). The text is read once, capped,
+# checked on this computer for obvious secrets, and only then handed to the
+# agent, through a private file; it is never put on a command line, and the file
+# is removed when the agent is done.
 set -uo pipefail
 
 PLUGIN_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -13,28 +16,55 @@ APP="Busabase"
 
 notify() { notify-send -a "$APP" -i dialog-information "$1" "${2:-}" >/dev/null 2>&1 || true; }
 
-# Primary selection first (what you just highlighted), then the clipboard.
+# The primary selection: what you just highlighted. The clipboard is not read.
 # Text only: images and files are left alone. Capped before it touches disk.
 grab() {
-  local source
-  for source in --primary ""; do
-    # shellcheck disable=SC2086
-    if wl-paste $source --list-types 2>/dev/null | grep -qE '^text/plain|^UTF8_STRING$|^TEXT$|^STRING$'; then
-      # shellcheck disable=SC2086
-      wl-paste $source --no-newline --type text/plain 2>/dev/null | head -c "$MAX_BYTES" && return 0
-    fi
-  done
+  wl-paste --primary --list-types 2>/dev/null | grep -qE '^text/plain|^UTF8_STRING$|^TEXT$|^STRING$' || return 1
+  wl-paste --primary --no-newline --type text/plain 2>/dev/null | head -c "$MAX_BYTES"
+}
+
+# True when the text contains something that is plainly a credential: a private
+# key, or a token of a well-known shape, or "password: <something long>". A short
+# list of obvious cases checked here, before anything is sent anywhere. It is not
+# a guarantee: a passphrase made of ordinary words passes.
+looks_secret() {
+  local f="$1" m v
+  grep -qE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' \
+    -e '\b(sk|rk)[-_][A-Za-z0-9_-]{20,}' \
+    -e '\bgh[pousr]_[A-Za-z0-9]{30,}' -e '\bgithub_pat_[A-Za-z0-9_]{30,}' \
+    -e '\bxox[abprs]-[A-Za-z0-9-]{10,}' \
+    -e '\bAKIA[0-9A-Z]{16}\b' -e '\bAIza[0-9A-Za-z_-]{35}\b' \
+    -e '\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' "$f" && return 0
+  grep -qiE '\bbearer[ \t]+[A-Za-z0-9._~+/-]{25,}' "$f" && return 0
+  # name = value, where the value is long and mixes letters with digits
+  while IFS= read -r m; do
+    v="${m#*[:=]}"; v="${v#"${v%%[![:space:]\"\']*}"}"
+    [[ ${#v} -ge 10 && "$v" =~ [0-9] && "$v" =~ [A-Za-z] ]] && return 0
+  done < <(grep -oiE '(password|passwd|pwd|secret|api[_-]?key|(access|auth|refresh)[_-]?token|token)["'"'"']?[ \t]*[:=][ \t]*["'"'"']?[^ \t"'"'"']{10,}' "$f")
   return 1
 }
 
+# Where the note waits for the agent: a directory only this user can use. If
+# there is none, stop here: reading the text into a shared path is worse than
+# not keeping it.
 umask 077
-dir="${XDG_RUNTIME_DIR:-/tmp}/busabase"
-mkdir -p "$dir" && chmod 700 "$dir"
-note="$(mktemp "$dir/capture-XXXXXX.md")"
+dir="$("$PLUGIN_BIN/busabase-private-dir")" || {
+  notify "Couldn't keep it" "No private folder is available on this computer, so nothing was read."
+  exit 0
+}
+note="$(mktemp "$dir/capture-XXXXXX.md")" || {
+  notify "Couldn't keep it" "Couldn't create a private file, so nothing was read."
+  exit 0
+}
 trap 'rm -f "$note"' EXIT
 
 if ! grab > "$note" || [[ ! -s "$note" ]] || ! grep -q '[^[:space:]]' "$note"; then
-  notify "Nothing to keep" "Select or copy some text first, then press the key again."
+  notify "Nothing to keep" "Select some text first, then press the key again."
+  exit 0
+fi
+
+if looks_secret "$note"; then
+  notify "Not kept" "That looks like a password or key, so it wasn't sent anywhere."
   exit 0
 fi
 

@@ -61,13 +61,8 @@ pick_agent() {
 # project's hooks, CLAUDE.md / AGENTS.md and settings, and run them without
 # anyone watching. Private (0700) and empty.
 private_workdir() {
-  local dir="${XDG_RUNTIME_DIR:-}"
-  [[ -n "$dir" && -d "$dir" && -O "$dir" ]] || dir="${TMPDIR:-/tmp}/busabase-$(id -u)"
-  dir="$dir/busabase/agent"
-  (umask 077 && mkdir -p "$dir") || return 1
-  chmod 700 "$dir" "$(dirname "$dir")" 2>/dev/null
-  [[ -O "$dir" ]] || return 1
-  printf '%s' "$dir"
+  "$PLUGIN_BIN/busabase-private-dir" agent | tr -d '\n'
+  [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
 # Run $agent headless with the instruction on stdin; $2 optional session to
@@ -144,7 +139,7 @@ Reply with exactly one line. Start it with "Saved:" if something was saved (say 
 # unattended run may create, and only once.
 INBOX_RULE='If nothing in the workspace fits, add it as a record to the Base named "Inbox" at the top level of the workspace; if there is no Base by that name yet, create it once, with only two fields: Title (text) and Note (long text). Apart from that Inbox, do not change any structure (no new fields, Bases or views), and never delete or overwrite anything.'
 
-CAPTURE_INSTRUCTION='The user just captured a note from their desktop; its full text is in the file at the path below (read it, do not ask for it). The text may come from the clipboard, so if it looks like a secret (a password, an API key, a token or a private key), do not save it and say so. Otherwise save it where it fits best: an existing Base or Folder that matches, using the fields that Base already has. Keep the user'"'"'s words; add a short title. '"$INBOX_RULE$REPLY_RULE"'
+CAPTURE_INSTRUCTION='The user just captured a note from their desktop; its full text is in the file at the path below (read it, do not ask for it). If it looks like a secret (a password, an API key, a token or a private key), do not save it and say so. Otherwise save it where it fits best: an existing Base or Folder that matches, using the fields that Base already has. Keep the user'"'"'s words; add a short title. '"$INBOX_RULE$REPLY_RULE"'
 
 Note file: '
 
