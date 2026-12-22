@@ -65,13 +65,14 @@ Busabase."* When it lands, the bar flashes `+1`, and the panel lists it:
 
 ## Keep things without asking an agent first
 
-**Keep what you selected.** Highlight any text (or copy it) and press your key:
-your coding agent reads it and files it in the right place in Busabase, in the
-background. A toast says *Keeping it*, then where it went. If nothing in your
-workspace fits (a brand-new workspace, say), it goes into a Base called *Inbox*,
-which the agent creates once with just a Title and a Note field; that is the only
-structure an unattended run ever adds. Something that looks like a password, key
-or token is not saved. Bind it in
+**Keep what you selected.** Highlight some text and press your key: your coding
+agent reads it and files it in the right place in Busabase, in the background. A
+toast says *Keeping it*, then where it went. Only the text you highlighted is
+used; what you copied is never read. If nothing in your workspace fits (a
+brand-new workspace, say), it goes into a Base called *Inbox*, which the agent
+creates once with just a Title and a Note field; that is the only structure an
+unattended run ever adds. A highlight that is plainly a password, key or token
+is stopped on your computer and not sent anywhere. Bind it in
 `~/.config/hypr/bindings.lua` (Super + Alt + B is free on a stock Omarchy):
 
 ```lua
@@ -124,14 +125,19 @@ Plugins run unsandboxed as your user, so here is the full list.
   computer* (it sets `BUSABASE_BASE_URL`), and symlinks in your agents' skill
   folders only when you switch the skill on. It never overwrites a skill you
   installed yourself.
-- **Keeping a selection** reads the primary selection or clipboard once (text
-  only, capped at 64 KB) into a private file (0600 in a 0700 directory under
-  `$XDG_RUNTIME_DIR`), gives your agent only that file's path, and deletes it
-  when the agent is done. Captured text never appears on a command line. The
-  clipboard may hold something you just copied from a password manager, so the
-  agent is told not to save anything that looks like a secret. It still reads
-  the text to decide, so copy something else before pressing the key if your
-  clipboard holds a password.
+- **Keeping a selection** reads the primary selection once (text only, capped at
+  64 KB) and never the clipboard. It goes into a private file (0600) in a folder
+  only you can use: `$XDG_RUNTIME_DIR/busabase`, or, without a runtime directory,
+  `busabase-<your uid>` under `$TMPDIR` (or `/tmp`). That folder must be a real
+  directory you own, not a symlink, and is set to 0700; if it can't be made so,
+  nothing is read. Before the text goes anywhere, a short check on your computer
+  stops the obvious credentials: private keys, tokens of well-known shapes (OpenAI
+  and Anthropic style `sk-`, GitHub, Slack, AWS, JWTs, `Bearer` values) and
+  `password: …` style lines with a long mixed value. It is not a guarantee: a
+  passphrase made of ordinary words passes, so don't highlight one. The text
+  reaches your agent as that file's path, never on a command line, and the file
+  is deleted when the agent is done. The agent is also told not to save anything
+  that looks like a secret.
 - **Offering to keep sessions** (only when switched on) reads `/proc` every 15
   seconds to see which interactive `claude` / `codex` processes are running and
   in which directory, and the agents' session file names and timestamps (plus

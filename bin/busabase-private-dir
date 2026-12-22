@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# busabase-private-dir — print a directory that only this user can use, or fail.
+#
+# Usage: busabase-private-dir [subdirectory]
+#
+# Where captured text and the "already offered" list live. The normal place is
+# $XDG_RUNTIME_DIR/busabase, which the system already keeps private to the user.
+# Without a usable runtime directory it falls back to a per-user directory under
+# $TMPDIR (or /tmp), and there a shared, world-writable parent means the path
+# can be pre-created by someone else, so every candidate is checked before it is
+# trusted: a real directory (not a symlink), owned by this user, mode 0700.
+# Anything else is refused: the caller must stop, not carry on in a shared path.
+#
+# Exit 0 and the path on stdout, or exit 1 and nothing on stdout.
+set -uo pipefail
+
+sub="${1:-}"
+case "$sub" in */* | .. | .) echo "busabase-private-dir: bad subdirectory" >&2; exit 2 ;; esac
+
+# A directory this user may rely on: real, ours, and nobody else can write to it.
+mine() {
+  [[ -d "$1" && ! -L "$1" && -O "$1" ]] || return 1
+  chmod 700 -- "$1" 2>/dev/null || return 1
+  [[ "$(stat -c %a -- "$1" 2>/dev/null)" == 700 ]]
+}
+
+# Create $1 (mode 0700) if it is not there, then insist it passes mine().
+# No `mkdir -p` on the leaf: if someone else wins the race, mkdir fails and
+# mine() then rejects their directory.
+ensure() {
+  [[ -e "$1" || -L "$1" ]] || (umask 077 && mkdir -m 700 -- "$1") 2>/dev/null
+  mine "$1"
+}
+
+# The runtime directory itself must be ours and closed to others.
+runtime="${XDG_RUNTIME_DIR:-}"
+runtime_ok() {
+  [[ -n "$runtime" && -d "$runtime" && -O "$runtime" ]] || return 1
+  (( 8#$(stat -c %a -- "$runtime" 2>/dev/null || echo 777) & 8#022 )) && return 1
+  return 0
+}
+
+if runtime_ok; then
+  base="$runtime/busabase"
+else
+  base="${TMPDIR:-/tmp}/busabase-$(id -u)"
+fi
+
+ensure "$base" || { echo "busabase-private-dir: $base is not a private directory of this user" >&2; exit 1; }
+if [[ -n "$sub" ]]; then
+  base="$base/$sub"
+  ensure "$base" || { echo "busabase-private-dir: $base is not a private directory of this user" >&2; exit 1; }
+fi
+printf '%s\n' "$base"
