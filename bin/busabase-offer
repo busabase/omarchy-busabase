@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # busabase-offer — a Claude Code or Codex session just ended: offer to keep what
-# it found. One notification; clicking it hands the finished session back to
-# the same agent in the background, which saves what is worth keeping to
-# Busabase. Ignoring it does nothing.
+# it found. One notification; clicking it hands the text of that session to a new
+# background run of the same agent, which saves what is worth keeping to
+# Busabase. The session itself is not resumed. Ignoring it does nothing.
 #
 # Usage: busabase-offer <agent> <cwd> <startedAt> <minutes> [sessionId]
 #   sessionId is known for Claude Code; for Codex it is resolved by directory.
@@ -44,7 +44,7 @@ choice="$(notify-send -a "$APP" -i dialog-information -t 60000 --wait \
 [[ "$choice" == "default" ]] || exit 0
 
 notify-send -a "$APP" -i dialog-information "Keeping it" "$name is saving what's worth keeping from that session." >/dev/null 2>&1 || true
-answer="$("$PLUGIN_BIN/busabase-agent" keep-session "$agent" "$session" "$cwd")" || answer=""
+answer="$("$PLUGIN_BIN/busabase-agent" keep-session "$agent" "$session")" || answer=""
 case "$answer" in
   Saved:*) title="Kept in Busabase"; body="${answer#Saved:}" ;;
   "Not saved:"*) title="Nothing kept"; body="${answer#Not saved:}" ;;
