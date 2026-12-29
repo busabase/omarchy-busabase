@@ -13,10 +13,16 @@
 #       Print the id of the one session that agent wrote in <cwd> since
 #       <startedAt> (epoch seconds). Nothing if there is none, or more than one:
 #       an ambiguous match is declined, never guessed.
+#   busabase-sessions conversation <agent> <sessionId>
+#       Print what the person and the agent said in that session, most recent
+#       64 KB. Run only after the person clicked "Keep it in Busabase".
 #
-# Reads only /proc and the agents' own session files (names, timestamps, and
-# Codex's first metadata line). Never reads conversation content.
+# live and resolve read only /proc and the agents' own session files (names,
+# timestamps, and Codex's first metadata line), never conversation content.
 set -uo pipefail
+
+PLUGIN_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+CONVERSATION_BYTES=$((64 * 1024))
 
 boot_epoch() { echo $(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); }
 
@@ -101,8 +107,51 @@ resolve_claude() {
   done < <(find "$dir" -maxdepth 1 -name '*.jsonl' -newermt "@$since" 2>/dev/null) | only_one
 }
 
+# The two sides of the conversation, as JSON strings, one message per line. Left
+# out: tool calls and their output, reasoning, subagents, and everything the
+# agent itself put in the user's turn (AGENTS.md / CLAUDE.md, environment, skills,
+# reminders), which always starts with a <tag> or the AGENTS.md heading.
+messages() {
+  case "$1" in
+    codex) jq -c '
+      select(.type == "response_item" and .payload.type == "message") | .payload
+      | (if .role == "user" then "User" elif .role == "assistant" then "Agent" else empty end) as $who
+      | .content[]? | .text // empty
+      | select($who == "Agent" or (test("^\\s*(<[A-Za-z]|# AGENTS\\.md instructions)") | not))
+      | select(test("\\S")) | "\($who): \(.[0:16000])"' "$2" 2>/dev/null ;;
+    claude) jq -c '
+      select((.type == "user" or .type == "assistant") and (.isMeta | not) and (.isSidechain | not))
+      | (if .type == "user" then "User" else "Agent" end) as $who
+      | .message.content | if type == "string" then . else (.[]? | select(.type == "text") | .text) end
+      | select($who == "Agent" or (test("^\\s*<[A-Za-z]") | not))
+      | select(test("\\S")) | "\($who): \(.[0:16000])"' "$2" 2>/dev/null ;;
+  esac
+}
+
+conversation() {
+  local agent="$1" id="$2" file line scratch
+  case "$agent" in
+    codex) file=$(find "$HOME/.codex/sessions" -type f -name "rollout-*-$id.jsonl" 2>/dev/null | only_one) || return 1 ;;
+    claude) file=$(find "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -type f -name "$id.jsonl" 2>/dev/null | only_one) || return 1 ;;
+  esac
+  scratch=$(mktemp) || return 1   # 0600
+  # The newest messages that fit; one that looks like a credential is left out.
+  messages "$agent" "$file" | tail -c "$CONVERSATION_BYTES" | while IFS= read -r line; do
+    jq -r . <<<"$line" > "$scratch" 2>/dev/null || continue   # the first line may be cut in half
+    if "$PLUGIN_BIN/busabase-looks-secret" "$scratch"; then echo "[a message that looked like it held a password or key was left out]"; else cat "$scratch"; fi
+    echo
+  done
+  rm -f "$scratch"
+}
+
 case "${1:-}" in
   live) live ;;
+  conversation)
+    agent="${2:?usage: busabase-sessions conversation <agent> <sessionId>}"
+    case "$agent" in codex|claude) ;; *) exit 1 ;; esac
+    [[ "${3:-}" =~ ^[A-Za-z0-9-]{8,64}$ ]] || exit 1
+    conversation "$agent" "$3"
+    ;;
   resolve)
     agent="${2:?usage: busabase-sessions resolve <agent> <cwd> <startedAt>}"
     cwd="${3:?}"
@@ -114,5 +163,5 @@ case "${1:-}" in
       *) exit 1 ;;
     esac
     ;;
-  *) echo "usage: busabase-sessions live | resolve <agent> <cwd> <startedAt>" >&2; exit 1 ;;
+  *) echo "usage: busabase-sessions live | resolve <agent> <cwd> <startedAt> | conversation <agent> <sessionId>" >&2; exit 1 ;;
 esac

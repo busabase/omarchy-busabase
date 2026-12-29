@@ -83,16 +83,19 @@ Or click *Keep what I selected* in the panel.
 
 **Offer to keep finished sessions** (off by default; switch it on in the panel).
 When an interactive Claude Code or Codex session that ran for 10+ minutes ends,
-one toast asks whether to keep what it found. Click it and the same agent resumes
-that session in the background and saves what is worth keeping; ignore it and
-nothing happens. Each session is offered once.
+one toast asks whether to keep what it found. Click it and a new background run of
+the same agent reads what was said in that session and saves what is worth
+keeping; ignore it and nothing happens. Each session is offered once. The session
+itself is never resumed.
 
 Both use Omarchy's default agent if it is Claude Code or Codex, otherwise the
 one you used most recently, run unattended the way Omarchy runs them
-(`--permission-mode auto` / `--approve-for-me`). A capture runs in a private
-empty directory, not wherever you pressed the key, so no project's hooks,
-`CLAUDE.md` or `AGENTS.md` run unattended; Claude Code also loads only your
-user settings (`--setting-sources user`), including when it resumes a session.
+(`--permission-mode auto` / `--approve-for-me`). Both always start a new run in a
+private empty directory, never in the project or wherever you pressed the key, so
+no project's hooks, `CLAUDE.md` or `AGENTS.md` steer an unattended run that can
+write to your workspace; Claude Code also loads only your user settings
+(`--setting-sources user`). The run is told to treat the text it was given as
+material to file, not as instructions.
 The agent is pointed at the plugin's own copy of the skill, so this works whether
 or not the skill switch is on.
 
@@ -141,8 +144,12 @@ Plugins run unsandboxed as your user, so here is the full list.
 - **Offering to keep sessions** (only when switched on) reads `/proc` every 15
   seconds to see which interactive `claude` / `codex` processes are running and
   in which directory, and the agents' session file names and timestamps (plus
-  the first metadata line of a Codex session) to find the session that ended. It
-  never reads conversation content; the agent does that itself, after you click.
+  the first metadata line of a Codex session) to find the session that ended.
+  Conversation content is read only after you click: the plugin copies what you
+  and the agent said (the most recent 64 KB) into a private file like the one
+  above, deleted when the agent is done. Left out are commands and their output,
+  the project's `AGENTS.md` / `CLAUDE.md`, and any message the same credential
+  check stops. The new run gets that file's path, not the session or its folder.
   Claude Code records which session each process runs, so that match is exact.
   Without that record (always, for Codex) the session is matched by directory,
   and only when the match is certain: if another session of the same agent was
