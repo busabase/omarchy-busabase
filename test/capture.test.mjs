@@ -188,10 +188,18 @@ test("the offer does nothing when there is no private folder", () => {
 // The real busabase-agent, with a fake `claude` that records where it was started.
 function realAgent(sb) {
   writeFileSync(join(sb.root, "tools", "claude"), `#!/usr/bin/env bash
-pwd > "${sb.state}/claude-cwd"; echo "$@" > "${sb.state}/claude-args"; cat > /dev/null
-echo '{"result":"Saved: stub"}'
+pwd > "${sb.state}/claude-cwd"; echo "$@" > "${sb.state}/claude-args"; cat > "${sb.state}/prompt"
+echo '{"result":{"baseId":"base-1","fields":{"title":"a harmless note"},"message":"Add captured note"}}'
 `, { mode: 0o755 });
-  // Without this, the agent picks whichever of claude/codex is installed here: pin it to the fake.
+  // The model returns a draft. The plugin performs the write through this fake server.
+  writeFileSync(join(sb.root, "tools", "busabase-fetch"), `#!/usr/bin/env bash
+if [[ "$1 $2" == "GET /bases" ]]; then
+  echo '[{"id":"base-1","slug":"notes","name":"Notes","fields":[{"id":"field-1","slug":"title","name":"Title","type":"text","position":0}]}]'
+else
+  cat > "${sb.state}/request"
+  echo '{"id":"record-1","materialized":true}'
+fi
+`, { mode: 0o755 });
   writeFileSync(join(sb.root, "tools", "omarchy-default-agent"), "#!/bin/sh\necho claude\n", { mode: 0o755 });
   const note = join(sb.root, "note.md"); writeFileSync(note, "a harmless note", { mode: 0o600 });
   return spawnSync("bash", [join(sb.bin, "busabase-agent"), "capture", note],
@@ -199,14 +207,22 @@ echo '{"result":"Saved: stub"}'
 }
 const realAgentSandbox = (opts) => {
   const sb = sandbox(opts);
-  cpSync(join(BIN_SRC, "busabase-agent"), join(sb.bin, "busabase-agent"));   // undo the stub
+  cpSync(join(BIN_SRC, "busabase-agent"), join(sb.bin, "busabase-agent"));
+  writeFileSync(join(sb.bin, "busabase-fetch"), `#!/usr/bin/env bash
+if [[ "$1 $2" == "GET /bases" ]]; then
+  echo '[{"id":"base-1","slug":"notes","name":"Notes","fields":[{"id":"field-1","slug":"title","name":"Title","type":"text","position":0}]}]'
+else
+  cat > "${sb.state}/request"
+  echo '{"id":"record-1","materialized":true}'
+fi
+`, { mode: 0o755 });
   return sb;
 };
 
 test("the real agent runs in a private empty folder under the runtime directory", () => {
   const sb = realAgentSandbox({ selection: "x" });
   const r = realAgent(sb);
-  assert.match(r.stdout, /^Saved: stub/);
+  assert.match(r.stdout, /^Saved:/);
   const cwd = read(sb, "claude-cwd").trim();
   assert.equal(cwd, join(sb.runtime, "busabase", "agent"));
   assert.equal(mode(cwd), 0o700);
@@ -221,6 +237,42 @@ test("the real agent refuses to start in a planted fallback folder", () => {
   assert.notEqual(r.status, 0);
   assert.equal(read(sb, "claude-cwd"), null, "claude must not be started");
   assert.deepEqual(readdirSync(attacker), []);
+});
+
+function runDraft(sb, draft) {
+  const output = JSON.stringify({ result: draft });
+  writeFileSync(join(sb.root, "tools", "claude"), `#!/usr/bin/env bash
+cat >/dev/null
+printf '%s\n' '${output}' > "${sb.state}/rawout"
+cat "${sb.state}/rawout"
+`, { mode: 0o755 });
+  writeFileSync(join(sb.root, "tools", "omarchy-default-agent"), "#!/bin/sh\necho claude\n", { mode: 0o755 });
+  const note = join(sb.root, "note.md"); writeFileSync(note, "ordinary note", { mode: 0o600 });
+  return spawnSync("bash", [join(sb.bin, "busabase-agent"), "capture", note],
+    { env: { ...sb.env, BUSABASE_AGENT_TIMEOUT: "20" }, encoding: "utf8" });
+}
+
+test("the plugin writes the validated draft, never an agent-selected operation", () => {
+  const sb = realAgentSandbox({ selection: "x" });
+  const r = runDraft(sb, { baseId: "base-1", fields: { title: "ordinary note" }, message: "Add note" });
+  assert.match(r.stdout, /^Saved:/);
+  assert.deepEqual(JSON.parse(read(sb, "request")), {
+    fields: { title: "ordinary note" }, message: "Add note", submittedBy: "omarchy-busabase",
+  });
+});
+
+test("an unknown field in the agent draft is rejected before the write", () => {
+  const sb = realAgentSandbox({ selection: "x" });
+  const r = runDraft(sb, { baseId: "base-1", fields: { title: "ordinary note", destroy: "everything" }, message: "Add note" });
+  assert.match(r.stdout, /^Not saved:/);
+  assert.equal(read(sb, "request"), null);
+});
+
+test("a credential echoed by the agent draft is rejected before the write", () => {
+  const sb = realAgentSandbox({ selection: "x" });
+  const r = runDraft(sb, { baseId: "base-1", fields: { title: "ghp_" + "a1B2".repeat(9) }, message: "Add note" });
+  assert.match(r.stdout, /^Not saved:/);
+  assert.equal(read(sb, "request"), null);
 });
 
 // Keeping a finished session, with the real busabase-agent and busabase-sessions and a fake agent
@@ -248,9 +300,10 @@ function finishedSession({ agent, said = [["user", "Compare the three vendors"],
   writeFileSync(join(dir, agent === "codex" ? `rollout-2027-01-15T10-00-00-${SID}.jsonl` : `${SID}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
   writeFileSync(join(sb.root, "tools", agent), `#!/usr/bin/env bash
 pwd > "${sb.state}/cwd"; printf '%s\\n' "$@" > "${sb.state}/args"; cat > "${sb.state}/prompt"
-f="$(tail -n 1 "${sb.state}/prompt" | sed 's/^Session file: //')"; echo "$f" > "${sb.state}/file"; stat -c %a "$f" > "${sb.state}/file-mode"; cat "$f" > "${sb.state}/given"
-while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && echo "Saved: stub" > "$2"; shift; done
-echo '{"result":"Saved: stub"}'
+cp "${sb.state}/prompt" "${sb.state}/given"; echo "${sb.state}/prompt" > "${sb.state}/file"; stat -c %a "${sb.state}/prompt" > "${sb.state}/file-mode"
+while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && echo '{"baseId":"base-1","fields":{"title":"Vendor B is cheapest at 40 a month"},"message":"Add vendor comparison"}' > "$2"; shift; done
+[[ "${agent}" == "claude" ]] && echo '{"result":{"baseId":"base-1","fields":{"title":"Vendor B is cheapest at 40 a month"},"message":"Add vendor comparison"}}'
+true
 `, { mode: 0o755 });
   const keep = () => spawnSync("bash", [join(sb.bin, "busabase-agent"), "keep-session", agent, SID, project],
     { env: { ...sb.env, BUSABASE_AGENT_TIMEOUT: "20" }, encoding: "utf8" });
@@ -260,7 +313,7 @@ echo '{"result":"Saved: stub"}'
 for (const agent of ["codex", "claude"]) {
   test(`${agent}: keeping a session starts a new run in the private folder, never the session or its project`, () => {
     const { sb, project, keep } = finishedSession({ agent });
-    assert.match(keep().stdout, /^Saved: stub/);
+    assert.match(keep().stdout, /^Saved:/);
     assert.equal(read(sb, "cwd").trim(), join(sb.runtime, "busabase", "agent"));
     const args = read(sb, "args");
     assert.doesNotMatch(args, /resume/); assert.ok(!args.includes(SID)); assert.ok(!args.includes(project));
@@ -273,8 +326,7 @@ for (const agent of ["codex", "claude"]) {
     const given = read(sb, "given");
     assert.match(given, /User: Compare the three vendors/); assert.match(given, /Agent: Vendor B is cheapest/);
     assert.doesNotMatch(given, /PROJECT-RULE|SECRET-CWD|TOOL-OUTPUT|THOUGHT|SUBAGENT/);
-    assert.equal(read(sb, "file-mode").trim(), "600");
-    assert.equal(existsSync(read(sb, "file").trim()), false, "the copy is deleted afterwards");
+    assert.doesNotMatch(read(sb, "prompt"), /Session file:|resume/);
   });
 
   test(`${agent}: a message holding a key is left out, the rest is kept`, () => {

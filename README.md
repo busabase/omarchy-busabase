@@ -66,13 +66,14 @@ Busabase."* When it lands, the bar flashes `+1`, and the panel lists it:
 ## Keep things without asking an agent first
 
 **Keep what you selected.** Highlight some text and press your key: your coding
-agent reads it and files it in the right place in Busabase, in the background. A
-toast says *Keeping it*, then where it went. Only the text you highlighted is
-used; what you copied is never read. If nothing in your workspace fits (a
-brand-new workspace, say), it goes into a Base called *Inbox*, which the agent
-creates once with just a Title and a Note field; that is the only structure an
-unattended run ever adds. A highlight that is plainly a password, key or token
-is stopped on your computer and not sent anywhere. Bind it in
+agent prepares a short record draft in the background, and the plugin checks the
+chosen Base and fields before creating one record. A toast says *Keeping it*,
+then where it went. Only the text you highlighted is used; what you copied is
+never read. If nothing in your workspace fits (a brand-new workspace, say), it
+goes into a Base called *Inbox*, which the plugin creates once with just a Title
+and a Note field; that is the only structure an unattended run ever adds. A
+highlight that is plainly a password, key or token is stopped on your computer
+and not sent anywhere. Bind it in
 `~/.config/hypr/bindings.lua` (Super + Alt + B is free on a stock Omarchy):
 
 ```lua
@@ -89,15 +90,13 @@ keeping; ignore it and nothing happens. Each session is offered once. The sessio
 itself is never resumed.
 
 Both use Omarchy's default agent if it is Claude Code or Codex, otherwise the
-one you used most recently, run unattended the way Omarchy runs them
-(`--permission-mode auto` / `--approve-for-me`). Both always start a new run in a
-private empty directory, never in the project or wherever you pressed the key, so
-no project's hooks, `CLAUDE.md` or `AGENTS.md` steer an unattended run that can
-write to your workspace; Claude Code also loads only your user settings
-(`--setting-sources user`). The run is told to treat the text it was given as
+one you used most recently. The agent can return only a JSON draft and runs
+without write-capable tools. It starts in a private empty directory, never in
+the project or wherever you pressed the key, so no project's hooks,
+`CLAUDE.md` or `AGENTS.md` steer the run. The plugin then refreshes the Base
+catalog, rejects unknown fields and obvious credentials, and sends one record
+creation request itself. The run is told to treat the text it was given as
 material to file, not as instructions.
-The agent is pointed at the plugin's own copy of the skill, so this works whether
-or not the skill switch is on.
 
 ## Keys
 
@@ -138,9 +137,9 @@ Plugins run unsandboxed as your user, so here is the full list.
   and Anthropic style `sk-`, GitHub, Slack, AWS, JWTs, `Bearer` values) and
   `password: …` style lines with a long mixed value. It is not a guarantee: a
   passphrase made of ordinary words passes, so don't highlight one. The text
-  reaches your agent as that file's path, never on a command line, and the file
-  is deleted when the agent is done. The agent is also told not to save anything
-  that looks like a secret.
+  is passed to the draft-only agent through its standard input, never on a command
+  line, and the private copy is deleted when the agent is done. The proposed
+  draft is checked again before the plugin sends anything to Busabase.
 - **Offering to keep sessions** (only when switched on) reads `/proc` every 15
   seconds to see which interactive `claude` / `codex` processes are running and
   in which directory, and the agents' session file names and timestamps (plus
@@ -149,15 +148,17 @@ Plugins run unsandboxed as your user, so here is the full list.
   and the agent said (the most recent 64 KB) into a private file like the one
   above, deleted when the agent is done. Left out are commands and their output,
   the project's `AGENTS.md` / `CLAUDE.md`, and any message the same credential
-  check stops. The new run gets that file's path, not the session or its folder.
+  check stops. The new run receives the filtered text as draft material, never
+  the session id, project path or session file.
   Claude Code records which session each process runs, so that match is exact.
   Without that record (always, for Codex) the session is matched by directory,
   and only when the match is certain: if another session of the same agent was
   in that directory at any point, or more than one terminal conversation there
   was written to, no offer is made.
-- **The bundled skill** (`skills/busabase`, linked only when you switch it on;
-  a capture or a kept session reads it from the plugin either way) tells your agents to run the CLI pinned to the release this plugin was
-  reviewed with, `npx --yes busabase-cli@0.99.2`, not a moving `@latest`.
+- **The bundled skill** (`skills/busabase`, linked only when you switch it on)
+  teaches interactive agents how to use Busabase. Capture and session-keep runs
+  use the plugin's controlled writer instead of asking the draft agent to call
+  the API directly.
 - **Never** runs an installer, asks for root or administrator rights, or
   downloads code — except the pinned `npx busabase-cli@0.99.2 login` fallback,
   which only runs when you click *Sign in* and `busabase-cli` is missing.
